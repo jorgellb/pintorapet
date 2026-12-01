@@ -204,9 +204,9 @@ a:hover {
   position: relative;
 }
 
-/* The logo hangs below the menu bar, so every public page starts beneath it. */
+/* Air between the masthead and every public page. */
 #main {
-  padding-top: 3rem;
+  padding-top: 1.5rem;
 }
 
 #main > .section:first-child {
@@ -215,7 +215,7 @@ a:hover {
 
 @media (min-width: 64rem) {
   #main {
-    padding-top: 8.25rem;
+    padding-top: 3rem;
   }
 }
 

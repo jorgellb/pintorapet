@@ -1136,7 +1136,8 @@ const drawnNames = [
     let distance = 0;
     let frame = 0;
 
-    const header = document.querySelector<HTMLElement>('[data-site-header]');
+    // The header scrolls away with the page: this is the air left over the pinned drawings.
+    const headerH = 68;
 
     const layout = () => {
       const pin = desktop.matches && !calm.matches;
@@ -1147,7 +1148,6 @@ const drawnNames = [
         track.style.removeProperty('--corridor-x');
         return;
       }
-      const headerH = header?.offsetHeight ?? 0;
       corridor.style.setProperty('--header-h', `${headerH}px`);
       distance = Math.max(0, track.scrollWidth - window.innerWidth);
       corridor.style.setProperty('--corridor-h', `${window.innerHeight - headerH + distance}px`);
@@ -1157,7 +1157,6 @@ const drawnNames = [
     const update = () => {
       frame = 0;
       if (!corridor.classList.contains('is-pinned')) return;
-      const headerH = header?.offsetHeight ?? 0;
       const start = corridor.getBoundingClientRect().top + window.scrollY - headerH;
       const progress = Math.min(1, Math.max(0, (window.scrollY - start) / Math.max(1, distance)));
       track.style.setProperty('--corridor-x', `${-progress * distance}px`);
