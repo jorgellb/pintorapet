@@ -2,6 +2,7 @@ import type { APIRoute } from 'astro';
 import { z } from 'zod';
 import { requireAdmin } from '@/lib/server/adminAuth';
 import { dbCall } from '@/lib/server/commerce/pgErrors';
+import { CORREOS_GOODS } from '@/lib/server/shipping/correos';
 import { audit, failure, forbidden } from '@/lib/server/shipping/http';
 
 export const prerender = false;
@@ -11,7 +12,7 @@ const text = (max: number) => z.string().trim().max(max);
 const settingsSchema = z
   .object({
     packagingGrams: z.number().int().min(0).max(5000),
-    customsDescription: text(50),
+    customsGoods: z.enum(CORREOS_GOODS.map((g) => g.code)),
     sender: z
       .object({
         name: text(50),

@@ -1,4 +1,5 @@
 import { localizedPath, type Locale } from '@/i18n/routes';
+import { SOCIAL } from '@/lib/domain/social';
 import type { Market } from '@/lib/domain/markets';
 
 /**
@@ -13,11 +14,7 @@ export const BRAND = {
   artist: 'Meili Stringfellow',
   email: 'info@petsdrawings.com',
   telephone: '+34 636 386 531',
-  /** The same profiles as the contact page. */
-  sameAs: [
-    'https://www.instagram.com/petsdrawings_meili/',
-    'https://www.facebook.com/people/Pets-Drawings-by-Meili/100089998232163/',
-  ],
+  sameAs: SOCIAL.map((profile) => profile.url),
 } as const;
 
 const abs = (path: string, origin: string | URL) => new URL(path, origin).href;

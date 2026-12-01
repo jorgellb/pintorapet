@@ -7,6 +7,7 @@ import {
   cancelShipment,
   clearCorreosConfigCache,
   CorreosApiError,
+  defaultProduct,
   deliveryProof,
   loadCorreosConfig,
   loadShippingSettings,
@@ -145,15 +146,17 @@ export async function createCorreosShipment(client: Db, id: string) {
       ? dbCall(() => client.one<{ correos_product: string | null; customs: boolean; kind: string }>`
           select correos_product, customs, kind from public.shipping_zones where id = ${order.shipping_zone_id}`)
       : Promise.resolve(null),
-    dbCall(() => client.rows<{ product_title: string; quantity: number; unit_price_cents: number; weight_grams: number | null }>`
-      select i.product_title, i.quantity, i.unit_price_cents, p.weight_grams
-      from public.order_items i left join public.products p on p.id = i.product_id
+    dbCall(() => client.rows<{ category: string | null; quantity: number; unit_price_cents: number; weight_grams: number | null }>`
+      select c.code as category, i.quantity, i.unit_price_cents, p.weight_grams
+      from public.order_items i
+      left join public.products p on p.id = i.product_id
+      left join public.categories c on c.id = p.category_id
       where i.order_id = ${id}`),
     loadShippingSettings(),
   ]);
 
   const lines = items.map((item) => ({
-    title: String(item.product_title),
+    category: item.category,
     quantity: Number(item.quantity),
     unitPriceCents: Number(item.unit_price_cents),
     weightGrams: Number(item.weight_grams ?? 100),
@@ -162,13 +165,14 @@ export async function createCorreosShipment(client: Db, id: string) {
     order.shipping_weight_grams ??
     lines.reduce((sum, l) => sum + l.weightGrams * l.quantity, 0) + settings.packagingGrams;
   const international = address.country.toUpperCase() !== 'ES';
-  const product = zone?.correos_product || (international ? 'S0107' : 'PAAZE');
+  const product = zone?.correos_product || defaultProduct(international);
 
   let created: { shipmentCode: string; packageCode: string };
   try {
     created = await preregisterShipment(cfg, settings, {
       reference: order.reference,
       product,
+      locale: order.locale,
       weightGrams: weight,
       customs: Boolean(zone?.customs) || international,
       valueCents: order.subtotal_cents,

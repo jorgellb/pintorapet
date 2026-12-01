@@ -4,9 +4,11 @@ vi.mock('@/lib/server/db', () => ({ serviceDb: () => null, sql: () => null }));
 
 const {
   cancelShipment,
+  CORREOS_PRODUCTS,
   testCorreos,
   CorreosApiError,
   deliveryProof,
+  preregisterShipment,
   publicCitypaqs,
   searchCitypaqs,
   shipmentLabelPdf,
@@ -29,16 +31,17 @@ const cfg = {
 };
 const settings = {
   packagingGrams: 150,
-  customsDescription: 'Ilustraciones impresas',
+  customsGoods: '430',
   sender: { name: 'Meili', address: 'Calle Mayor 1', locality: 'Madrid', postalCode: '28013', phone: '+34 636 386 531', email: 'a@example.com' },
 };
 const input = (country: string, phone = '+34 600 111 222') => ({
   reference: 'PD-1',
-  product: 'PAAZE',
+  product: country === 'ES' ? 'PAFXB' : 'PAAXI',
+  locale: 'es' as 'es' | 'en',
   weightGrams: 480,
   customs: country !== 'ES',
   valueCents: 999,
-  items: [{ title: 'Taza', quantity: 1, unitPriceCents: 999, weightGrams: 330 }],
+  items: [{ category: 'mugs' as string | null, quantity: 1, unitPriceCents: 999, weightGrams: 330 }],
   addressee: { name: 'Ana', line1: 'Rue 1', city: 'Paris', state: 'Île-de-France', postalCode: country === 'ES' ? '46001' : '75001', country, phone },
 });
 
@@ -93,6 +96,107 @@ describe('shipmentPayload', () => {
     const shipment = shipmentPayload(cfg, settings, input('FR'));
     expect(shipment.addressee.province).toBeUndefined();
     expect(shipment.addressee.zip).toBe('75001');
+  });
+});
+
+describe('Correos products', () => {
+  it('are the ones of the official table (preregister v1, annex I), each with its delivery method', () => {
+    expect(Object.fromEntries(CORREOS_PRODUCTS.map((p) => [p.code, p.deliveryMethod]))).toEqual({
+      PAFXB: 'DOUAOF', // Paq Estándar
+      PADXA: 'DOUAOF', // Paq Premium
+      PAGXC: 'BUUAOF', // Paq Ligero
+      PAAXD: 'DOUAOF', // Paq Azul
+      PAAXI: 'DOUAOF', // Paq Estándar Internacional
+      PAAXH: 'DOUAOF', // Paq Premium Internacional
+      PAAXK: 'DOUAOF', // Paquete Económico Internacional
+      PAGXJ: 'BUUAOF', // Paq Light Internacional
+    });
+  });
+  it('send the delivery method of the product: a letterbox parcel does not go to the door', () => {
+    expect(shipmentPayload(cfg, settings, input('ES'))).toMatchObject({ product: 'PAFXB', deliveryMethod: 'DOUAOF' });
+    expect(shipmentPayload(cfg, settings, { ...input('ES'), product: 'PAGXC' }).deliveryMethod).toBe('BUUAOF');
+  });
+  it('a product Correos does not sell is stopped before the call, saying where to choose another', () => {
+    // PAAZE is Correos' returns service; the shop once used it as its standard parcel.
+    expect(() => shipmentPayload(cfg, settings, { ...input('ES'), product: 'PAAZE' })).toThrow(/PAAZE.*Envíos/);
+    expect(() => shipmentPayload(cfg, settings, { ...input('ES'), product: 'S0107' })).toThrow(/S0107.*Envíos/);
+  });
+});
+
+describe('notice languages', () => {
+  it('tells Correos the sender reads Spanish and the customer the language of the order', () => {
+    const spanish = shipmentPayload(cfg, settings, input('ES'));
+    expect(spanish.sender.language).toBe('spa');
+    expect(spanish.addressee.language).toBe('spa');
+    expect(shipmentPayload(cfg, settings, { ...input('FR'), locale: 'en' }).addressee.language).toBe('eng');
+  });
+});
+
+describe('customs', () => {
+  const goods = (payload: ReturnType<typeof shipmentPayload>) =>
+    (payload.packages[0] as { packageContents: { customsData: Array<{ description: string }> } }).packageContents.customsData.map(
+      (c) => c.description,
+    );
+  const canarias = { ...input('ES'), customs: true };
+
+  it('declares each piece by its code in the goods table (annex II), not as free text', () => {
+    const items = [
+      { category: 'mugs', quantity: 1, unitPriceCents: 999, weightGrams: 330 },
+      { category: 'ornaments', quantity: 1, unitPriceCents: 999, weightGrams: 60 },
+      { category: 'greeting-cards', quantity: 2, unitPriceCents: 350, weightGrams: 20 },
+      { category: null, quantity: 1, unitPriceCents: 9000, weightGrams: 200 },
+    ];
+    expect(goods(shipmentPayload(cfg, settings, { ...input('CH'), items }))).toEqual(['323', '301', '430', '430']);
+    expect(goods(shipmentPayload(cfg, { ...settings, customsGoods: '503' }, { ...input('CH'), items }))).toEqual(['323', '301', '503', '503']);
+  });
+
+  it('identifies the sender for the Canary Islands, Ceuta and Melilla, where Correos demands it', () => {
+    for (const [id, type] of [
+      ['12345678Z', '1'],
+      ['X1234567L', '3'],
+      ['B12345674', '10'],
+    ]) {
+      const sender = shipmentPayload(cfg, { ...settings, senderTaxId: id }, canarias).sender;
+      expect([sender.doiType, sender.doiNumber]).toEqual([type, id]);
+    }
+    expect(() => shipmentPayload(cfg, settings, canarias)).toThrow(/NIF.*Ajustes/);
+    expect(() => shipmentPayload(cfg, { ...settings, senderTaxId: '12345678A' }, canarias)).toThrow(/NIF.*Ajustes/);
+  });
+
+  it('abroad sends the sender ID when there is one, and goes without it when there is not', () => {
+    expect(shipmentPayload(cfg, { ...settings, senderTaxId: '12345678Z' }, input('CH')).sender.doiNumber).toBe('12345678Z');
+    expect(shipmentPayload(cfg, settings, input('CH')).sender.doiNumber).toBeUndefined();
+  });
+
+  it('a mainland parcel carries neither', () => {
+    const payload = shipmentPayload(cfg, { ...settings, senderTaxId: '12345678Z' }, input('ES'));
+    expect(payload.sender.doiNumber).toBeUndefined();
+    expect(payload.packages[0]).not.toHaveProperty('packageContents');
+  });
+});
+
+describe('a shipment Correos refuses', () => {
+  const refuse = (errors: Array<{ errorCode: number; description: string }>) => reply({ shipments: [{ error: errors }] });
+  const message = async () => {
+    const error = await preregisterShipment(cfg, settings, input('ES')).catch((e: Error) => e);
+    return (error as Error).message;
+  };
+
+  it('keeps what Correos said and adds what to do about it', async () => {
+    refuse([{ errorCode: 5003, description: 'El contrato/detallable no tiene ningún anexo válido para el producto' }]);
+    expect(await message()).toMatch(/ningún anexo válido para el producto\. Tu contrato de Correos no incluye «Paq Estándar»/);
+  });
+  it('gives one piece of advice, the one about the contract first', async () => {
+    refuse([
+      { errorCode: 5059, description: 'La relación producto/perfil no es valida o no existe' },
+      { errorCode: 5003, description: 'Sin anexo' },
+    ]);
+    expect(await message()).toMatch(/Sin anexo\. Tu contrato/);
+    expect(await message()).not.toMatch(/no ofrece/);
+  });
+  it('adds nothing to an error it does not know', async () => {
+    refuse([{ errorCode: 3010, description: 'Código postal no válido' }]);
+    expect(await message()).toBe('Correos no aceptó el envío: Código postal no válido');
   });
 });
 

@@ -2,6 +2,7 @@
 import { t, type Locale } from '@/i18n';
 import { localizedPath, type RouteKey } from '@/i18n/routes';
 import { getLogoUrl } from '@/lib/content/siteExtras';
+import SocialLinks from './SocialLinks.astro';
 
 interface Props {
   locale: Locale;
@@ -27,6 +28,14 @@ const links: { key: RouteKey; label: string }[] = [
 const path = Astro.url.pathname;
 const otherPath = alternateHref;
 ---
+
+{/* Outside the header: the home page measures the header for its pinned gallery. */}
+<nav class="top-bar" aria-label={dict.nav.social}>
+  <div class="site-shell top-bar__inner">
+    <span class="top-bar__label">{dict.nav.follow}</span>
+    <SocialLinks names />
+  </div>
+</nav>
 
 <header class="site-header" data-site-header>
   <div class="site-shell site-header__inner">
@@ -141,10 +150,10 @@ const otherPath = alternateHref;
           <a href={locale === 'en' ? path : otherPath} hreflang="en" lang="en" aria-current={locale === 'en' ? 'true' : undefined}>EN</a>
         </div>
         <a class="mobile-menu__account" href={localizedPath(locale, 'account')}>{dict.nav.account}</a>
-        <p class="mobile-menu__contact">
+        <div class="mobile-menu__contact">
           <a href="mailto:info@petsdrawings.com">info@petsdrawings.com</a>
-          <a href="https://www.instagram.com/petsdrawings_meili/" rel="noopener noreferrer" target="_blank">Instagram</a>
-        </p>
+          <SocialLinks label={dict.nav.social} />
+        </div>
       </div>
     </div>
   </dialog>
@@ -157,6 +166,45 @@ const otherPath = alternateHref;
     overflow: visible;
     background: var(--paper);
     view-transition-name: site-header;
+  }
+
+  /* ——— Social profiles, above everything else ——— */
+  .top-bar {
+    --social-ink: var(--light);
+    --social-ink-hover: var(--light);
+    --social-fill-hover: rgb(255 255 255 / 0.14);
+    --social-target: 2.5rem;
+    --social-icon: 1.35rem;
+    --social-focus: var(--light);
+    /* The last icon, not its touch area, lines up with the header below. */
+    --social-outdent: 0.55rem;
+    background: var(--ink);
+    color: var(--light);
+  }
+
+  .top-bar__inner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    min-height: 2.75rem;
+  }
+
+  .top-bar__label {
+    font-size: 0.9rem;
+  }
+
+  @media (min-width: 48rem) {
+    .top-bar {
+      --social-target: 2rem;
+      --social-icon: 1.2rem;
+      --social-outdent: 0.7rem;
+    }
+
+    .top-bar__inner {
+      justify-content: flex-end;
+      min-height: 2.4rem;
+    }
   }
 
   .site-header__inner {
@@ -518,6 +566,7 @@ const otherPath = alternateHref;
     margin: 0;
     display: flex;
     flex-wrap: wrap;
+    align-items: center;
     justify-content: space-between;
     gap: 0.5rem 1rem;
     font-size: 0.95rem;

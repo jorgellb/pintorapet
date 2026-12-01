@@ -2,6 +2,7 @@
 import { t, type Locale } from '@/i18n';
 import { localizedPath } from '@/i18n/routes';
 import { getLogoUrl } from '@/lib/content/siteExtras';
+import SocialLinks from './SocialLinks.astro';
 
 interface Props {
   locale: Locale;
@@ -33,10 +34,10 @@ const logoUrl = await getLogoUrl();
         <a href="mailto:info@petsdrawings.com">info@petsdrawings.com</a><br />
         <a href="tel:+34636386531">+34 636 386 531</a>
       </p>
-      <p class="social">
-        <a href="https://www.instagram.com/petsdrawings_meili/" rel="noopener noreferrer" target="_blank">Instagram</a>
-        <a href="https://www.facebook.com/people/Pets-Drawings-by-Meili/100089998232163/" rel="noopener noreferrer" target="_blank">Facebook</a>
-      </p>
+      <div class="social">
+        <p class="social__label">{dict.nav.follow}</p>
+        <SocialLinks label={dict.nav.social} />
+      </div>
     </div>
     <nav aria-label="Sections">
       <ul>
@@ -98,8 +99,20 @@ const logoUrl = await getLogoUrl();
   }
 
   .social {
-    display: flex;
-    gap: 1.25rem;
+    --social-gap: 0.6rem;
+    --social-target: 3rem;
+    --social-icon: 1.5rem;
+    --social-border: var(--line-strong);
+    --social-ink-hover: var(--light);
+    --social-fill-hover: var(--ink);
+    --social-border-hover: var(--ink);
+    margin-top: var(--space-5);
+  }
+
+  .social__label {
+    margin: 0 0 0.6rem;
+    font-size: 0.95rem;
+    color: var(--muted);
   }
 
   ul {

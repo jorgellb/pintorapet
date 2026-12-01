@@ -1,4 +1,5 @@
 import { iso3 } from '@/lib/domain/countries';
+import { isValidSpanishTaxId, normalizeTaxId } from '@/lib/domain/taxId';
 import { serviceDb, sql } from '@/lib/server/db';
 
 export type CarrierMode = 'test' | 'live';
@@ -26,8 +27,11 @@ export interface Sender {
 
 export interface ShippingSettings {
   packagingGrams: number;
-  customsDescription: string;
+  /** Goods code (CORREOS_GOODS) for the pieces without one of their own. */
+  customsGoods: string;
   sender: Partial<Sender>;
+  /** The shop's NIF, from the invoice settings. */
+  senderTaxId?: string;
 }
 
 export class CorreosApiError extends Error {
@@ -46,17 +50,47 @@ const HOSTS: Record<CarrierMode, { auth: string; api: string }> = {
   live: { auth: 'https://apioauthcid.correos.es', api: 'https://api1.correos.es' },
 };
 
-export const CORREOS_PRODUCTS: Array<{ code: string; label: string; scope: 'national' | 'international' }> = [
-  { code: 'PAAZE', label: 'Paq Estándar', scope: 'national' },
-  { code: 'PAFXB', label: 'Paq Premium', scope: 'national' },
-  { code: 'S0236', label: 'Paq Ligero', scope: 'national' },
-  { code: 'PQDOM', label: 'Paquete Azul', scope: 'national' },
-  { code: 'S0107', label: 'Paquete Internacional Prioritario', scope: 'international' },
-  { code: 'S0108', label: 'Paquete Internacional Económico', scope: 'international' },
-  { code: 'POAZE', label: 'Paq Estándar Internacional', scope: 'international' },
-  { code: 'POAFXB', label: 'Paq Premium Internacional', scope: 'international' },
-  { code: 'S0076', label: 'EMS Postal Express', scope: 'international' },
+/** How the parcel is handed over: at the door, or left in the letterbox. */
+type DeliveryMethod = 'DOUAOF' | 'BUUAOF';
+
+export interface CorreosProduct {
+  code: string;
+  label: string;
+  scope: 'national' | 'international';
+  deliveryMethod: DeliveryMethod;
+}
+
+// Correos' own table (preregister v1, annex I). Other lists going around name these
+// codes wrongly: PAAZE, for one, is the returns service.
+export const CORREOS_PRODUCTS: CorreosProduct[] = [
+  { code: 'PAFXB', label: 'Paq Estándar', scope: 'national', deliveryMethod: 'DOUAOF' },
+  { code: 'PADXA', label: 'Paq Premium', scope: 'national', deliveryMethod: 'DOUAOF' },
+  { code: 'PAGXC', label: 'Paq Ligero (al buzón, hasta 2 kg y 2 cm de grosor)', scope: 'national', deliveryMethod: 'BUUAOF' },
+  { code: 'PAAXD', label: 'Paq Azul', scope: 'national', deliveryMethod: 'DOUAOF' },
+  { code: 'PAAXI', label: 'Paq Estándar Internacional', scope: 'international', deliveryMethod: 'DOUAOF' },
+  { code: 'PAAXH', label: 'Paq Premium Internacional', scope: 'international', deliveryMethod: 'DOUAOF' },
+  { code: 'PAAXK', label: 'Paquete Económico Internacional', scope: 'international', deliveryMethod: 'DOUAOF' },
+  { code: 'PAGXJ', label: 'Paq Light Internacional (al buzón, hasta 2 kg)', scope: 'international', deliveryMethod: 'BUUAOF' },
 ];
+
+/** What a zone without a product is sent with. */
+export const defaultProduct = (international: boolean) => (international ? 'PAAXI' : 'PAFXB');
+
+/** Correos' goods table (annex II): the codes this shop can need on a customs form. */
+export const CORREOS_GOODS: Array<{ code: string; label: string }> = [
+  { code: '430', label: 'Estampas, grabados y fotografías' },
+  { code: '485', label: 'Libros, folletos e impresos similares' },
+  { code: '503', label: 'Objetos de arte: pinturas, dibujos a mano' },
+  { code: '506', label: 'Objetos de arte: grabados, estampas, litografías' },
+  { code: '323', label: 'Artículos de cerámica, porcelana' },
+  { code: '301', label: 'Adornos para fiestas de Navidad' },
+  { code: '531', label: 'Plástico: artículos de adorno' },
+  { code: '322', label: 'Artículos de bisutería' },
+];
+export const DEFAULT_GOODS = '430';
+
+/** Product types that are always the same goods, whatever the shop's default is. */
+const GOODS_BY_CATEGORY: Record<string, string> = { mugs: '323', ornaments: '301' };
 
 export function trackingUrl(code: string, locale: 'en' | 'es' = 'es'): string {
   const lang = locale === 'es' ? 'es/es' : 'es/en';
@@ -102,13 +136,15 @@ export async function loadCorreosConfig(): Promise<CorreosConfig | null> {
 export async function loadShippingSettings(): Promise<ShippingSettings> {
   const supabase = serviceDb();
   const data = supabase
-    ? await supabase.one<{ shipping_config: unknown }>`select shipping_config from public.shop_settings where id = 1`.catch(() => null)
+    ? await supabase.one<{ shipping_config: unknown; tax_id: string | null }>`
+        select shipping_config, invoice_config->>'issuerNif' as tax_id from public.shop_settings where id = 1`.catch(() => null)
     : null;
   const raw = (data?.shipping_config ?? {}) as Partial<ShippingSettings>;
   return {
     packagingGrams: Number(raw.packagingGrams ?? 150),
-    customsDescription: raw.customsDescription || 'Ilustraciones impresas / Printed illustrations',
+    customsGoods: CORREOS_GOODS.some((g) => g.code === raw.customsGoods) ? raw.customsGoods! : DEFAULT_GOODS,
     sender: raw.sender ?? {},
+    senderTaxId: data?.tax_id ?? undefined,
   };
 }
 
@@ -208,10 +244,12 @@ type PreregisterResponse = {
 export interface ShipmentInput {
   reference: string;
   product: string;
+  /** The order's language: the one Correos writes its notices to the customer in. */
+  locale: 'es' | 'en';
   weightGrams: number;
   customs: boolean;
   valueCents: number;
-  items: Array<{ title: string; quantity: number; unitPriceCents: number; weightGrams: number }>;
+  items: Array<{ category: string | null; quantity: number; unitPriceCents: number; weightGrams: number }>;
   addressee: {
     name: string;
     line1: string;
@@ -233,6 +271,13 @@ export function spanishPhone(value: string | undefined): string | undefined {
   return /^[6789]\d{8}$/.test(digits) ? digits : undefined;
 }
 
+/** The sender's ID as Correos wants it: 1 DNI/NIF, 3 NIE, 10 CIF. Nothing when it is not a valid one. */
+function senderId(value: string | undefined): { doiType: string; doiNumber: string } | null {
+  const id = normalizeTaxId(value ?? '').replace(/^ES(?=.{9}$)/, '');
+  if (!isValidSpanishTaxId(id)) return null;
+  return { doiType: /^\d/.test(id) ? '1' : /^[XYZ]/.test(id) ? '3' : '10', doiNumber: id };
+}
+
 /** One shipment of POST /delivery (Preregister v1). */
 export function shipmentPayload(cfg: CorreosConfig, settings: ShippingSettings, input: ShipmentInput) {
   const sender = settings.sender;
@@ -242,6 +287,16 @@ export function shipmentPayload(cfg: CorreosConfig, settings: ShippingSettings, 
   const country = iso3(input.addressee.country);
   if (!country) throw new CorreosApiError('Correos no admite este país de destino desde la tienda.', 400);
   const spain = input.addressee.country.toUpperCase() === 'ES';
+  const product = CORREOS_PRODUCTS.find((p) => p.code === input.product);
+  if (!product) {
+    throw new CorreosApiError(`El producto de Correos de esta zona (${input.product}) no existe: elige otro en Envíos.`, 400);
+  }
+
+  const id = input.customs ? senderId(settings.senderTaxId) : null;
+  // Canary Islands, Ceuta and Melilla: Correos refuses the parcel without the sender's ID.
+  if (input.customs && spain && !id) {
+    throw new CorreosApiError('Para enviar a Canarias, Ceuta o Melilla Correos exige el NIF del remitente: escríbelo en Ajustes, en los datos de facturación.', 400);
+  }
 
   const pkg: Record<string, unknown> = { packageWeightGrams: String(input.weightGrams) };
   if (input.customs) {
@@ -251,7 +306,8 @@ export function shipmentPayload(cfg: CorreosConfig, settings: ShippingSettings, 
       ...(spain ? {} : { instructionsDoNotDeliver: 'D' }),
       customsData: input.items.map((item) => ({
         quantity: String(item.quantity),
-        description: clip(`${settings.customsDescription} — ${item.title}`, 50),
+        // Without a tariff number Correos takes a code of its goods table, never free text.
+        description: GOODS_BY_CATEGORY[item.category ?? ''] ?? settings.customsGoods,
         netWeight: String(item.weightGrams * item.quantity),
         netValue: ((item.unitPriceCents * item.quantity) / 100).toFixed(2),
         countryOrigin: 'ESP',
@@ -260,8 +316,8 @@ export function shipmentPayload(cfg: CorreosConfig, settings: ShippingSettings, 
   }
 
   return {
-    product: input.product,
-    deliveryMethod: 'DOUAOF',
+    product: product.code,
+    deliveryMethod: product.deliveryMethod,
     contractNumber: cfg.contractNumber,
     clientNumber: cfg.clientNumber,
     labellerCode: cfg.labellerCode,
@@ -277,6 +333,9 @@ export function shipmentPayload(cfg: CorreosConfig, settings: ShippingSettings, 
       country: 'ESP',
       contactPhone: spanishPhone(sender.phone),
       email: clip(sender.email, 50) || undefined,
+      // Left out, Correos answers «Idioma no válido».
+      language: 'spa',
+      ...id,
     },
     addressee: {
       name: clip(input.addressee.name, 50),
@@ -289,9 +348,29 @@ export function shipmentPayload(cfg: CorreosConfig, settings: ShippingSettings, 
       country,
       contactPhone: spain ? spanishPhone(input.addressee.phone) : clip(input.addressee.phone, 15) || undefined,
       email: clip(input.addressee.email, 50) || undefined,
+      language: input.locale === 'en' ? 'eng' : 'spa',
     },
     packages: [pkg],
   };
+}
+
+/** What to do about the refusals that are a matter of set-up. The first one found is the one given. */
+const ADVICE: Array<[codes: string[], advice: (label: string) => string]> = [
+  [['5001', '5053'], () => 'Revisa los números de contrato y de cliente en la conexión con Correos (Envíos).'],
+  [['5006'], () => 'Revisa el código etiquetador en la conexión con Correos (Envíos).'],
+  [
+    ['5003'],
+    (label) =>
+      `Tu contrato de Correos no incluye «${label}»: pide a tu gestor de Correos que lo añada, o elige otro producto para esta zona en Envíos.`,
+  ],
+  [['5059', '1007'], (label) => `Correos no ofrece «${label}» para este destino: elige otro producto para esta zona en Envíos.`],
+];
+
+function adviceFor(errors: CorreosError[], product: string): string {
+  const codes = errors.map((e) => String(e.errorCode ?? ''));
+  const label = CORREOS_PRODUCTS.find((p) => p.code === product)?.label.replace(/ \(.*$/, '') ?? product;
+  const found = ADVICE.find(([known]) => known.some((code) => codes.includes(code)));
+  return found ? `. ${found[1](label)}` : '';
 }
 
 /** Registers the parcel with Correos; returns the code printed on the label and used for tracking. */
@@ -311,7 +390,7 @@ export async function preregisterShipment(
   if (!first?.shipmentCode || errors.length > 0) {
     const detail = errors.map((e) => e.description || e.errorCode).filter(Boolean).join(' · ');
     throw new CorreosApiError(
-      detail ? `Correos no aceptó el envío: ${detail}` : 'Correos no devolvió el código del envío.',
+      detail ? `Correos no aceptó el envío: ${detail}${adviceFor(errors, input.product)}` : 'Correos no devolvió el código del envío.',
       422,
       errors.map((e) => e.errorFieldName ?? '').filter(Boolean),
     );

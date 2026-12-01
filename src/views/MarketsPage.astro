@@ -8,6 +8,7 @@ import { t, type Locale } from '@/i18n';
 import { localizedPath } from '@/i18n/routes';
 import { madridDay } from '@/lib/domain/holidays';
 import { countdown, marketDates, marketState } from '@/lib/domain/markets';
+import { SOCIAL } from '@/lib/domain/social';
 import { jsonLdText } from '@/lib/catalog/productJsonLd';
 import { sizedImage } from '@/lib/catalog/imageSize';
 import { publicMarkets } from '@/lib/server/markets';
@@ -22,6 +23,7 @@ const es = locale === 'es';
 const dict = t(locale);
 const today = madridDay();
 const markets = await publicMarkets();
+const instagram = SOCIAL.find((profile) => profile.id === 'instagram')!;
 const title = es ? 'Dónde estaré' : 'Where to find me';
 const description = es
   ? 'Los mercados donde Meili pone su puesto de retratos a lápiz, tarjetas, tazas y posavasos: fechas, horarios y lugar.'
@@ -97,8 +99,8 @@ const gallery = (m: (typeof markets)[number]) =>
                 ? 'Meili anuncia los mercados en Instagram en cuanto los confirma.'
                 : 'Meili announces markets on Instagram as soon as they are confirmed.'}
             </p>
-            <a class="btn btn--ghost" href="https://www.instagram.com/petsdrawings_meili/" rel="noopener noreferrer" target="_blank">
-              Instagram
+            <a class="btn btn--ghost" href={instagram.url} rel="noopener noreferrer" target="_blank">
+              {instagram.name}
             </a>
           </div>
         ) : (

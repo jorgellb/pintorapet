@@ -7,6 +7,7 @@ import ReviewList from '@/components/reviews/ReviewList.astro';
 import { t, fill, type Locale } from '@/i18n';
 import { localizedPath } from '@/i18n/routes';
 import { allReviews } from '@/lib/server/reviews/store';
+import { SOCIAL } from '@/lib/domain/social';
 import { WHATSAPP_URL } from '@/lib/domain/whatsapp';
 
 interface Props {
@@ -26,7 +27,15 @@ const pageHref = (n: number) => `${localizedPath(locale, 'contact')}${n > 1 ? `?
 const sent = Astro.url.searchParams.get('sent') === '1';
 const configError = Astro.url.searchParams.get('error') === 'config';
 
-const channels = [
+interface Channel {
+  label: string;
+  value: string;
+  href: string;
+  external?: boolean;
+  extra?: { label: string; href: string };
+}
+
+const channels: Channel[] = [
   {
     label: dict.contact.email,
     value: 'info@petsdrawings.com',
@@ -39,18 +48,7 @@ const channels = [
     external: true,
     extra: { label: dict.contact.phone, href: 'tel:+34636386531' },
   },
-  {
-    label: dict.contact.instagram,
-    value: '@petsdrawings_meili',
-    href: 'https://www.instagram.com/petsdrawings_meili/',
-    external: true,
-  },
-  {
-    label: dict.contact.facebook,
-    value: 'Pets Drawings by Meili',
-    href: 'https://www.facebook.com/people/Pets-Drawings-by-Meili/100089998232163/',
-    external: true,
-  },
+  ...SOCIAL.map((profile) => ({ label: profile.name, value: profile.handle, href: profile.url, external: true })),
 ];
 ---
 

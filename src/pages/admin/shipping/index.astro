@@ -6,7 +6,7 @@ import { requireAdmin } from '@/lib/server/adminAuth';
 import { hasDatabase, settle } from '@/lib/server/db';
 import { euros } from '@/lib/admin/labels';
 import { countryOptions } from '@/lib/domain/countries';
-import { CORREOS_PRODUCTS } from '@/lib/server/shipping/correos';
+import { CORREOS_GOODS, CORREOS_PRODUCTS, DEFAULT_GOODS, defaultProduct } from '@/lib/server/shipping/correos';
 
 export const prerender = false;
 
@@ -52,7 +52,7 @@ const zones = ((zoneRows ?? []) as Zone[]).map((z) => ({
 }));
 const config = (settingsRow?.shipping_config ?? {}) as {
   packagingGrams?: number;
-  customsDescription?: string;
+  customsGoods?: string;
   sender?: Record<string, string>;
 };
 const sender = config.sender ?? {};
@@ -76,6 +76,11 @@ function coverage(z: Zone): string {
 }
 
 const kg = (grams: number) => (grams / 1000).toLocaleString('es-ES', { maximumFractionDigits: 3 });
+const productGroups = [
+  { label: 'España', products: CORREOS_PRODUCTS.filter((p) => p.scope === 'national') },
+  { label: 'Internacional', products: CORREOS_PRODUCTS.filter((p) => p.scope === 'international') },
+];
+
 const blankZone: Zone = {
   id: '',
   name_es: '',
@@ -89,7 +94,7 @@ const blankZone: Zone = {
   holiday_deadline: null,
   delivery_es: '',
   delivery_en: '',
-  correos_product: 'S0107',
+  correos_product: defaultProduct(true),
   customs: false,
   shipping_rates: [
     { max_grams: 500, price_cents: 0 },
@@ -264,10 +269,14 @@ const blankZone: Zone = {
                   Producto de Correos
                   <select name="correosProduct">
                     <option value="">Sin producto (seguimiento manual)</option>
-                    {CORREOS_PRODUCTS.map((p) => (
-                      <option value={p.code} selected={zone.correos_product === p.code}>
-                        {p.label} · {p.code}
-                      </option>
+                    {productGroups.map((group) => (
+                      <optgroup label={group.label}>
+                        {group.products.map((p) => (
+                          <option value={p.code} selected={zone.correos_product === p.code}>
+                            {p.label} · {p.code}
+                          </option>
+                        ))}
+                      </optgroup>
                     ))}
                   </select>
                 </label>
@@ -347,7 +356,12 @@ const blankZone: Zone = {
         </label>
         <label>
           Contenido para aduana
-          <input name="customsDescription" value={config.customsDescription ?? 'Ilustraciones impresas / Printed illustrations'} maxlength="50" />
+          <select name="customsGoods">
+            {CORREOS_GOODS.map((g) => (
+              <option value={g.code} selected={g.code === (config.customsGoods ?? DEFAULT_GOODS)}>{g.label}</option>
+            ))}
+          </select>
+          <span class="hint">De la lista de Correos. Las tazas van siempre como cerámica y las bolas como adornos de Navidad.</span>
         </label>
       </div>
       <div class="actions">
@@ -426,8 +440,12 @@ const blankZone: Zone = {
             Producto de Correos
             <select name="correosProduct">
               <option value="">Sin producto (seguimiento manual)</option>
-              {CORREOS_PRODUCTS.map((p) => (
-                <option value={p.code} selected={p.code === blankZone.correos_product}>{p.label} · {p.code}</option>
+              {productGroups.map((group) => (
+                <optgroup label={group.label}>
+                  {group.products.map((p) => (
+                    <option value={p.code} selected={p.code === blankZone.correos_product}>{p.label} · {p.code}</option>
+                  ))}
+                </optgroup>
               ))}
             </select>
           </label>
@@ -817,7 +835,7 @@ const blankZone: Zone = {
     say('Guardando…');
     const { ok, data } = await send('/api/admin/shipping/settings/', 'PUT', {
       packagingGrams: Number(fd.get('packagingGrams') || 0),
-      customsDescription: text('customsDescription'),
+      customsGoods: text('customsGoods'),
       sender: {
         name: text('name'),
         company: text('company'),

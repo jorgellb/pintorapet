@@ -31,7 +31,11 @@ describe('siteJsonLd', () => {
     expect(person.url).toBe(`${ORIGIN}/es/sobre-mi/`);
     expect(person.name).toBe('Meili Stringfellow');
     expect(org.logo).toBe('https://res.cloudinary.com/demo/logo_png');
-    expect(org.sameAs).toContain('https://www.instagram.com/petsdrawings_meili/');
+    expect(org.sameAs).toEqual([
+      'https://www.instagram.com/petsdrawings_meili/',
+      'https://www.facebook.com/people/Pets-Drawings-by-Meili/100089998232163/',
+      'https://www.tiktok.com/@petsdrawings_meili',
+    ]);
   });
 
   it('leaves the logo out when there is none', () => {

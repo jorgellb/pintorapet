@@ -2,6 +2,7 @@ import type { APIRoute } from 'astro';
 import { z } from 'zod';
 import { requireAdmin } from '@/lib/server/adminAuth';
 import { dbCall } from '@/lib/server/commerce/pgErrors';
+import { CORREOS_PRODUCTS } from '@/lib/server/shipping/correos';
 import { audit, failure, forbidden } from '@/lib/server/shipping/http';
 
 export const prerender = false;
@@ -20,7 +21,7 @@ const zoneSchema = z
         freeOverCents: z.number().int().positive().max(10_000_00).nullable(),
         deliveryEs: z.string().trim().max(80),
         deliveryEn: z.string().trim().max(80),
-        correosProduct: z.string().trim().max(10).nullable(),
+        correosProduct: z.enum(CORREOS_PRODUCTS.map((p) => p.code)).nullable(),
         customs: z.boolean(),
         /** Last day to order for Christmas (YYYY-MM-DD), or none. */
         holidayDeadline: z.iso.date().nullable().default(null),
